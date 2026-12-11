@@ -1,0 +1,16 @@
+[
+ {
+  "name": "boat",
+  "definition": "A boat or ship on or at the water (rowing boats, sailing boats, motor boats, passenger ships).",
+  "instance_rule": "One instance per hull."
+ },
+ {
+  "name": "floating pier or dock",
+  "definition": "A floating platform or jetty on the water where boats moor or people walk.",
+  "instance_rule": "Each physically separate floating platform is one instance.",
+  "exclude": [
+   "fixed stone quay walls",
+   "boats"
+  ]
+ }
+]

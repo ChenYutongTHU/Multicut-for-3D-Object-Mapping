@@ -1,0 +1,9 @@
+Return bounding boxes as a JSON array with labels for the query objects: {queries}.
+If an object is present multiple times, describe them according to their
+unique characteristic (colors, size, position, unique characteristics, etc..).
+The format should be as follows: [{"box_2d": [ymin, xmin, ymax, xmax],
+"label": <label for the object, same as in query objects>, "description": <unique description for the object>}] normalized to 0-1000. The values in
+box_2d must only be integers
+
+Category definitions (follow them to decide what counts as an object of a query and what one object is):
+{definitions}

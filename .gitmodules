@@ -1,0 +1,9 @@
+[submodule "third_party/Pi3"]
+	path = third_party/Pi3
+	url = https://github.com/yyfz/Pi3.git
+[submodule "third_party/RoMaV2"]
+	path = third_party/RoMaV2
+	url = https://github.com/Parskatt/RoMaV2.git
+[submodule "third_party/boxer"]
+	path = third_party/boxer
+	url = https://github.com/facebookresearch/boxer.git

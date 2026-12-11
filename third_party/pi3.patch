@@ -1,0 +1,76 @@
+diff --git a/pi3/models/layers/attention.py b/pi3/models/layers/attention.py
+index b3407eb..d14a80f 100644
+--- a/pi3/models/layers/attention.py
++++ b/pi3/models/layers/attention.py
+@@ -16,7 +16,8 @@ from torch import nn
+ import torch
+ 
+ from torch.nn.functional import scaled_dot_product_attention
+-from torch.nn.attention import SDPBackend
++# from torch.nn.attention import SDPBackend
++from torch.backends.cuda import sdp_kernel, SDPBackend
+ 
+ XFORMERS_ENABLED = os.environ.get("XFORMERS_DISABLED") is None
+ try:
+@@ -100,10 +101,12 @@ class FlashAttention(Attention):
+         q, k, v = [qkv[:,:,i] for i in range(3)]
+ 
+         if q.dtype == torch.bfloat16:
+-            with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            #with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            with sdp_kernel(enable_flash=True):
+                 x = scaled_dot_product_attention(q, k, v)
+         else:
+-            with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            #with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            with sdp_kernel( enable_math=True, enable_mem_efficient=True):
+                 x = scaled_dot_product_attention(q, k, v)
+ 
+         x = x.transpose(1, 2).reshape([B, N, C])
+@@ -335,10 +338,12 @@ class FlashAttentionRope(AttentionRope):
+             k = self.rope(k, xpos)
+ 
+         if q.dtype == torch.bfloat16:
+-            with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            #with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            with sdp_kernel(enable_flash=True):
+                 x = scaled_dot_product_attention(q, k, v)
+         else:
+-            with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            #with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            with sdp_kernel( enable_math=True, enable_mem_efficient=True):
+                 x = scaled_dot_product_attention(q, k, v)
+ 
+         x = x.transpose(1, 2).reshape([B, N, C])
+@@ -394,10 +399,12 @@ class PRopeFlashAttention(AttentionRope):
+         v = apply_fn_kv(v)
+ 
+         if q.dtype == torch.bfloat16 and attn_mask is None:
+-            with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            #with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            with sdp_kernel(enable_flash=True):
+                 x = scaled_dot_product_attention(q, k, v)
+         else:
+-            with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            #with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            with sdp_kernel( enable_math=True, enable_mem_efficient=True):
+                 x = scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
+         
+         x = apply_fn_o(x)
+@@ -434,12 +441,14 @@ class FlashCrossAttentionRope(CrossAttentionRope):
+         dropout_p = self.attn_drop.p if self.training else 0.0
+         
+         if q.dtype == torch.bfloat16:
+-            with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            #with nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION):
++            with sdp_kernel(enable_flash=True):
+                 x = scaled_dot_product_attention(
+                     q, k, v, attn_mask=attn_bias, dropout_p=dropout_p
+                 )
+         else:
+-            with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            #with nn.attention.sdpa_kernel([SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION]):
++            with sdp_kernel( enable_math=True, enable_mem_efficient=True):
+                 x = scaled_dot_product_attention(
+                     q, k, v, attn_mask=attn_bias, dropout_p=dropout_p
+                 )

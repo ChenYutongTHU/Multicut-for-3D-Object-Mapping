@@ -1,0 +1,12 @@
+An object detector looked at {num_frames} frames of one video and listed, per frame, the dominant countable object
+categories it saw. The lists, as "category: number of frames that listed it (instances seen per frame)":
+{observations}
+
+Merge them into the final category list for detecting and counting objects in this video:
+- at most {max_categories} categories, the most frequent and dominant first;
+- merge synonyms and near-duplicates into one category (e.g. "car" and "vehicle", "person" and "pedestrian");
+- keep only countable, detectable physical objects (no stuff: grass, sky, water, road, wall, floor);
+- categories must not overlap (an object belongs to at most one of them).
+Answer with a JSON array only:
+[{"name": <short singular common noun>, "definition": <one sentence: what counts as this category>,
+  "instance_rule": <one sentence: what one object (one instance) is>}]

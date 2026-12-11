@@ -1,0 +1,6 @@
+This image is one frame of a video. List the object categories that dominate the scene and that an object detector
+should find: physical objects that are countable (separate instances you could count, not stuff like grass, sky, water,
+road, wall or floor), clearly visible, and detectable with a bounding box. Prefer the categories with several instances
+or large, salient objects; use common nouns (e.g. "cow", "chair", "boat"), singular.
+List at most {max_categories} categories, the most important first, as a JSON array:
+[{"name": <category name>, "count": <how many instances you see in this frame>}]

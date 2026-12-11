@@ -1,0 +1,344 @@
+From 05bb89ec0e0d47e9f686cbd502d36aa5b7e7c89e Mon Sep 17 00:00:00 2001
+From: yutongchen <yutong.chen@inf.ethz.ch>
+Date: Tue, 30 Jun 2026 08:49:11 +0200
+Subject: [PATCH 1/2] yutong modifications
+
+---
+ boxernet/boxernet.py       | 161 ++++++++++++++++++++++++++++++++++++-
+ boxernet/dinov3_wrapper.py |   2 +-
+ run_boxer.py               |   1 +
+ utils/fuse_3d_boxes.py     |  40 +++++++--
+ 4 files changed, 195 insertions(+), 9 deletions(-)
+
+diff --git a/boxernet/boxernet.py b/boxernet/boxernet.py
+index f0f28c0..bedc40f 100644
+--- a/boxernet/boxernet.py
++++ b/boxernet/boxernet.py
+@@ -23,7 +23,7 @@ from utils.tw.pose import PoseTW, rotation_from_euler
+ # ---------------------------------------------------------------------------
+ # Attention modules
+ # ---------------------------------------------------------------------------
+-
++DEBUG_BOXER = True
+ 
+ class FeedForward(nn.Module):
+     def __init__(self, dim, hidden_dim):
+@@ -305,7 +305,7 @@ def sdp_to_patches(sdp_w, cam, T_wr, H, W, patch_size):
+     bb = torch.arange(B, device=device).reshape(B, 1).expand(B, N)
+     flat_idx = (bb * H * W + vv * W + uu).reshape(-1)
+     depth_flat = depth_vals.reshape(-1)
+-    valid_flat = valid_mask.reshape(-1)
++    valid_flat = valid_mask.reshape(-1) 
+ 
+     # Filter to only valid points
+     valid_idx = flat_idx[valid_flat]
+@@ -741,5 +741,162 @@ class BoxerNet(nn.Module):
+     def forward(self, datum):
+         inputs = self.prepare_inputs(datum)
+         out = self.encode(inputs)
++        if DEBUG_BOXER and datum['frame_idx'] == 7140:
++            #4740 6660 6720 7140 3440
++            print(f"BoxerNet: inputs prepared: {list(inputs.keys())}")
++            #datum['frame_idx] = 7140
++            BoxerNet.visualize_inputs(inputs, encode_out=out, output_dir='boxer_debug/0')  # Visualize inputs for debugging
++            import ipdb; ipdb.set_trace()  # Debugging breakpoint
++            #Output 
+         out = self.query(inputs, out)
+         return out
++
++    @staticmethod
++    def visualize_inputs(inputs, encode_out=None, output_dir='boxer_debug/0', labels=None):
++        """
++        inputs     : dict from prepare_inputs (batched, on device)
++        encode_out : optional dict from encode(); used to visualize sdp_patch0
++        labels     : optional list[str], one per 2D box; defaults to box index strings
++        """
++        import os, cv2
++        import numpy as np
++        os.makedirs(output_dir, exist_ok=True)
++
++        # ── unpack ────────────────────────────────────────────────────────────
++        img   = inputs['img0'][0].permute(1,2,0).cpu().float().numpy()  # (H,W,3) RGB [0,1]
++        H, W  = img.shape[:2]
++        img_bgr = (img[...,::-1] * 255).astype(np.uint8).copy()
++        bb2d  = inputs['bb2d'][0].cpu().numpy()    # (M,4) [xmin,xmax,ymin,ymax]
++        cam   = inputs['cam0'].float()
++        T_wr  = inputs['T_world_rig0'].float()
++        sdp_w = inputs['sdp_w_padded'].float()     # (1,N,3) world pts, on device
++        M     = len(bb2d)
++
++        if labels is None:
++            labels = [str(i) for i in range(M)]
++
++        print(f"[vis] img {img.shape}  bb2d {bb2d.shape}  sdp_w {tuple(sdp_w.shape)}")
++        print(f"[vis] img [{img.min():.3f},{img.max():.3f}]  "
++              f"sdp Z[{sdp_w[0,:,2].min():.2f},{sdp_w[0,:,2].max():.2f}] m")
++
++        # consistent colour palette: BGR for cv2, RGB for plotly
++        _PALETTE_BGR = [(0,220,0),(0,140,255),(255,60,140),(140,60,255),
++                        (0,220,220),(220,220,0),(220,120,0),(0,140,140)]
++        box_bgr = [_PALETTE_BGR[i % len(_PALETTE_BGR)] for i in range(M)]
++        box_rgb = [(b[2], b[1], b[0]) for b in box_bgr]   # BGR→RGB
++
++        # ── panel 1: image + 2D boxes with filled-chip labels ─────────────────
++        img_2d = img_bgr.copy()
++        for i, (x0, x1, y0, y1) in enumerate(bb2d):
++            c   = box_bgr[i]
++            lbl = labels[i]
++            cv2.rectangle(img_2d, (int(x0), int(y0)), (int(x1), int(y1)), c, 2)
++            (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
++            ty = max(int(y0) - 2, th + 3)
++            cv2.rectangle(img_2d, (int(x0), ty-th-2), (int(x0)+tw+4, ty+1), c, -1)
++            cv2.putText(img_2d, lbl, (int(x0)+2, ty-1),
++                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0,0,0), 1, cv2.LINE_AA)
++
++        # ── project SDP world pts → pixel ─────────────────────────────────────
++        T_cw        = cam.T_camera_rig @ T_wr.inverse()
++        sdp_c       = T_cw * sdp_w                      # (1,N,3) camera-space
++        sdp_uv, val = cam.project(sdp_c)                # (1,N,2), (1,N)
++        depths      = sdp_c[0,:,2].cpu().numpy()
++        uv          = sdp_uv[0].cpu().numpy()
++        valid       = val[0].cpu().numpy() & (depths > 0)
++        us_v = np.clip(uv[valid,0].round().astype(int), 0, W-1)
++        vs_v = np.clip(uv[valid,1].round().astype(int), 0, H-1)
++
++        # ── panel 2: projected SDP coloured by image RGB (not depth) ──────────
++        img_sdp = np.zeros_like(img_bgr)
++        if valid.any():
++            rgb_at = (img[vs_v, us_v] * 255).astype(np.uint8)  # (K,3) RGB
++            img_sdp[vs_v, us_v] = rgb_at[:, ::-1]              # store as BGR
++            img_sdp = cv2.addWeighted(img_bgr, 0.35, img_sdp, 0.65, 0)
++            print(f"[vis] {valid.sum()}/{len(valid)} pts project into image")
++
++        cv2.putText(img_2d,  "2D boxes",  (4,18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1)
++        cv2.putText(img_sdp, "SDP (RGB)", (4,18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1)
++        panels = [img_2d, img_sdp]
++
++        # ── panel 3: sdp_patch0 colour-coded depth (60×60 upscaled) ──────────
++        if encode_out is not None and 'sdp_patch0' in encode_out:
++            sdp_p = encode_out['sdp_patch0'][0, 0].cpu().float().numpy()  # (60,60)
++            valid_p = sdp_p > 0          # -1 sentinel = no data
++            sdp_vis = np.full((60, 60, 3), 40, dtype=np.uint8)  # dark gray = no data
++            if valid_p.any():
++                d = sdp_p[valid_p]
++                d_norm = ((d - d.min()) / (d.max() - d.min() + 1e-6) * 255).astype(np.uint8)
++                jet = cv2.applyColorMap(d_norm.reshape(-1,1,1), cv2.COLORMAP_JET)[:,0,:]
++                ys, xs = np.where(valid_p)
++                sdp_vis[ys, xs] = jet
++                print(f"[vis] sdp_patch0: {valid_p.sum()}/3600 valid patches, "
++                      f"depth [{d.min():.2f},{d.max():.2f}] m")
++            # scale up to image height for readable composite
++            sdp_panel = cv2.resize(sdp_vis, (H, H), interpolation=cv2.INTER_NEAREST)
++            cv2.putText(sdp_panel, "sdp_patch0", (4,18), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,255,255), 1)
++            panels.append(sdp_panel)
++
++        cv2.imwrite(os.path.join(output_dir, 'inputs_vis.jpg'), np.hstack(panels))
++
++        # ── 3-D scatter HTML ──────────────────────────────────────────────────
++        # pts_hw: dense Pi3X depth map in raster order — reshape valid because
++        # sdp_w was built as points_resized[ii].reshape(-1,3) from a (H,W,3) map.
++        pts_hw = sdp_w[0].cpu().reshape(H, W, 3).numpy()   # (H,W,3) world xyz
++
++        try:
++            import plotly.graph_objects as go
++            fig = go.Figure()
++
++            # background trace: all SDP pts coloured by image RGB
++            MAX_BG = 80_000
++            pts_flat  = pts_hw.reshape(-1, 3)
++            img_flat  = img.reshape(-1, 3)
++            if len(pts_flat) > MAX_BG:
++                idx      = np.random.choice(len(pts_flat), MAX_BG, replace=False)
++                pts_flat = pts_flat[idx]
++                img_flat = img_flat[idx]
++            # valid = finite and not at the origin (Pi3X fills invalid pixels with 0)
++            vbg = np.isfinite(pts_flat).all(axis=-1) & (np.linalg.norm(pts_flat, axis=-1) > 1e-3)
++            pts_bg, rgb_bg = pts_flat[vbg], img_flat[vbg]
++            color_strs = [f'rgb({int(r*255)},{int(g*255)},{int(b*255)})'
++                          for r,g,b in rgb_bg]
++            fig.add_trace(go.Scatter3d(
++                x=pts_bg[:,0], y=pts_bg[:,1], z=pts_bg[:,2],
++                mode='markers',
++                marker=dict(size=1, color=color_strs, opacity=0.4),
++                name='SDP (RGB)',
++            ))
++
++            # per-box traces: points inside each 2D box, in that box's colour
++            for i, (x0, x1, y0, y1) in enumerate(bb2d):
++                crop = pts_hw[int(y0):int(y1), int(x0):int(x1)].reshape(-1, 3)
++                mask = np.isfinite(crop).all(axis=-1) & (np.linalg.norm(crop, axis=-1) > 1e-3)
++                if not mask.any():
++                    continue
++                crop = crop[mask]
++                r, g, b = box_rgb[i]
++                fig.add_trace(go.Scatter3d(
++                    x=crop[:,0], y=crop[:,1], z=crop[:,2],
++                    mode='markers',
++                    marker=dict(size=3, color=f'rgb({r},{g},{b})', opacity=0.9),
++                    name=f'box {i}: {labels[i]}',
++                ))
++
++            # camera position
++            cam_t = T_wr._data[0].cpu().numpy()[-3:]
++            fig.add_trace(go.Scatter3d(
++                x=[cam_t[0]], y=[cam_t[1]], z=[cam_t[2]],
++                mode='markers', marker=dict(size=8, color='red', symbol='x'),
++                name='camera',
++            ))
++
++            fig.update_layout(scene=dict(aspectmode='data'),
++                              title='BoxerNet inputs: SDP world pts')
++            html_path = os.path.join(output_dir, 'sdp_3d.html')
++            fig.write_html(html_path)
++            print(f"[vis] 3-D scatter → {html_path}")
++        except ImportError:
++            print("[vis] plotly not available, skipping 3-D scatter HTML")
++
++        print(f"[vis] saved to {output_dir}/")
+diff --git a/boxernet/dinov3_wrapper.py b/boxernet/dinov3_wrapper.py
+index 738181d..08e46b3 100644
+--- a/boxernet/dinov3_wrapper.py
++++ b/boxernet/dinov3_wrapper.py
+@@ -1201,7 +1201,7 @@ def _make_dinov3_vit(
+             url = convert_path_or_url_to_url(weights)
+ 
+         if os.path.exists(url):
+-            state_dict = torch.load(url, map_location="cpu")
++            state_dict = torch.load(url, map_location="cpu", weights_only=False)
+         elif is_url(url):
+             state_dict = torch.hub.load_state_dict_from_url(
+                 url, map_location="cpu", check_hash=check_hash
+diff --git a/run_boxer.py b/run_boxer.py
+index 3bd7fc5..6d0f5f9 100644
+--- a/run_boxer.py
++++ b/run_boxer.py
+@@ -800,6 +800,7 @@ def main():
+         from utils.fuse_3d_boxes import fuse_obbs_from_csv
+ 
+         print(f"\n==> Running fusion on {csv_path}")
++        import ipdb; ipdb.set_trace()
+         fuse_obbs_from_csv(csv_path)
+ 
+     if tracker is not None:
+diff --git a/utils/fuse_3d_boxes.py b/utils/fuse_3d_boxes.py
+index e7c7b50..a25b03d 100644
+--- a/utils/fuse_3d_boxes.py
++++ b/utils/fuse_3d_boxes.py
+@@ -309,7 +309,8 @@ class BoundingBox3DFuser:
+         self.conf_threshold = conf_threshold
+ 
+     def fuse(
+-        self, detections: ObbTW, semantic_embeddings: Optional[torch.Tensor] = None
++        self, detections: ObbTW, semantic_embeddings: Optional[torch.Tensor] = None,
++        semantic_matrix_from_semid: bool = False
+     ) -> List[FusedInstance]:
+         """
+         Fuse ObbTW detections into static instances.
+@@ -327,9 +328,12 @@ class BoundingBox3DFuser:
+         assert detections.ndim == 2, "Detections must be 2D tensor (N, 165)"
+ 
+         n = detections.shape[0]
++        adjacency_matrix = torch.zeros((n, n), dtype=torch.bool)  # Placeholder for adjacency matrix   
++        instance_cluster = []
+         if n == 0:
+-            return []
++            return [], adjacency_matrix, instance_cluster 
+ 
++ 
+         # Step 0: Filter by confidence threshold
+         if self.conf_threshold > 0:
+             conf_mask = detections.prob.squeeze() >= self.conf_threshold
+@@ -343,7 +347,15 @@ class BoundingBox3DFuser:
+                 f"({n_before} -> {n})"
+             )
+             if n == 0:
+-                return []
++                return [], adjacency_matrix, instance_cluster 
++            filter0_mask = conf_mask
++            filterid_to_rawid = torch.nonzero(conf_mask, as_tuple=False).squeeze(1)
++            rawid_to_filterid = torch.full((n_before,), -1, dtype=torch.long)
++            rawid_to_filterid[filterid_to_rawid] = torch.arange(n, dtype=torch.long)
++        else:
++            filter0_mask = torch.ones(n, dtype=torch.bool)
++            rawid_to_filterid = torch.arange(n, dtype=torch.long)
++            filterid_to_rawid = torch.arange(n, dtype=torch.long)
+ 
+         print(f"\n{'=' * 60}")
+         print(f"FUSION PERFORMANCE BREAKDOWN ({n} detections)")
+@@ -403,11 +415,27 @@ class BoundingBox3DFuser:
+             )  # (N, N)
+             step1_5_time = time.time() - step1_5_start
+             print(f"  ✓ Semantic matrix: {step1_5_time:.3f}s")
++        elif semantic_matrix_from_semid:
++            print("\n[1.5/4] Computing semantic similarity matrix from semid...")
++            step1_5_start = time.time()
++            semids = detections.sem_id.squeeze()  # (N,)
++            semantic_matrix = (semids.unsqueeze(0) == semids.unsqueeze(1)).float()  # (N, N)
++            step1_5_time = time.time() - step1_5_start
++            print(f"  ✓ Semantic matrix from semid: {step1_5_time:.3f}s")
+ 
+         # Step 2: Cluster detections using combined similarity
+         print("\n[2/4] Clustering detections...")
+         step2_start = time.time()
+-        clusters = self._cluster_detections(iou_matrix, semantic_matrix)
++        clusters, adj_np = self._cluster_detections(iou_matrix, semantic_matrix)
++        # We need to project the adjacency matrix back to the original detection indices
++        idx = filter0_mask.nonzero(as_tuple=True)[0]
++        adjacency_matrix[idx[:,None],idx[None,:]] = torch.from_numpy(adj_np)
++        instance_cluster = []
++        for cluster in clusters:
++            if len(cluster) >= self.min_detections: # Take the post filtering into considerations.
++                raw_indices = filterid_to_rawid[torch.tensor(cluster, dtype=torch.long)]
++                instance_cluster.append(raw_indices.tolist())
++
+         step2_time = time.time() - step2_start
+         print(f"  ✓ Found {len(clusters)} clusters: {step2_time:.3f}s")
+ 
+@@ -464,7 +492,7 @@ class BoundingBox3DFuser:
+         print(f"  TOTAL:                  {overall_time:6.3f}s")
+         print("=" * 60 + "\n")
+ 
+-        return instances
++        return instances, adjacency_matrix, instance_cluster
+ 
+     def _cluster_detections(
+         self, iou_matrix: torch.Tensor, semantic_matrix: Optional[torch.Tensor] = None
+@@ -573,7 +601,7 @@ class BoundingBox3DFuser:
+ 
+         print(f"Found {len(clusters)} clusters from similarity graph")
+ 
+-        return clusters
++        return clusters, adj_np
+ 
+     def _fuse_clusters(
+         self, detections: ObbTW, clusters: list[list[int]]
+-- 
+2.43.0
+
+
+From 8faef803a7566fdaade0469009d39429bafbef34 Mon Sep 17 00:00:00 2001
+From: yutongchen <yutong.chen@inf.ethz.ch>
+Date: Sat, 17 Oct 2026 16:50:35 +0200
+Subject: [PATCH 2/2] boxernet: DEBUG_BOXER off
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ boxernet/boxernet.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/boxernet/boxernet.py b/boxernet/boxernet.py
+index bedc40f..7ee87a0 100644
+--- a/boxernet/boxernet.py
++++ b/boxernet/boxernet.py
+@@ -23,7 +23,7 @@ from utils.tw.pose import PoseTW, rotation_from_euler
+ # ---------------------------------------------------------------------------
+ # Attention modules
+ # ---------------------------------------------------------------------------
+-DEBUG_BOXER = True
++DEBUG_BOXER = False
+ 
+ class FeedForward(nn.Module):
+     def __init__(self, dim, hidden_dim):
+-- 
+2.43.0
+

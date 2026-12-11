@@ -1,0 +1,132 @@
+# OBMap MVP configuration. Every value is the one the paper's in-the-wild results used, except association.ckpt,
+# recon.method (LoopMap here; recon.method=ours is the paper's) and the proposals' zoom and split passes (on here; see there); change one only on purpose. Weights: scripts/download_weights.sh. Any value can
+# be overridden on the command line: python run.py ... recon.triangulate.enabled=true recon.ba.enabled=false
+device: cuda:0
+
+frames:
+  fps: 3.0                 # video sampling rate (frames per second); every sampled frame is a keyframe
+
+recon:
+  method: loopmap          # loopmap: LoopMap's cameras and depth, metric scale and conf from plain Pi3X, no bundle adjustment
+                           # (needs no pycolmap / RoMa) | ours: the paper's VGGT-Omega + RoMa matches + BA + BA-conditioned
+                           # Pi3X (the paper's results, and the examples' reconstructions)
+  loopmap:
+    ckpt: ${weights:loopmap.safetensors}                   # huggingface facebook/loopmap, model.safetensors (gated)
+    long_side: 512         # LoopMap's input size (long side, px)
+    max_steps: null        # null: LoopMap's adaptive stopping
+    scale_conf: 2.0        # pixels with Pi3X conf (1 + exp(logit)) above this set the metric scale
+  vggt_omega_ckpt: ${weights:vggt_omega_1b_512.pt}         # huggingface facebook/VGGT-Omega (gated)
+  pi3x_ckpt: ${weights:pi3x.safetensors}               # huggingface yyfz233/Pi3X, model.safetensors
+  window_size: 160         # VGGT-Omega frames per window
+  window_overlap: 53       # frames shared by consecutive windows (their Sim(3) stitch)
+  max_window_pixels: 32.5e6
+  stitch_rel_max_error: 0.1  # stitch RANSAC inlier tolerance, x the overlap's extent
+  gravity: geocalib        # which way is up: geocalib (GeoCalib on the images) | plane (GeoCalib, then up re-estimated as
+                           # the normal of the dominant plane of the points: a table seen from above, a floor; for
+                           # top-down views where GeoCalib has no vertical cues, e.g. GraspNet)
+  geocalib:
+    num_images: 60
+    weights: pinhole
+  plane:                   # recon.gravity = plane (obmap/recon.py plane_level)
+    num_samples: 200000    # confident points (conf > 1.05) the plane is fitted to
+    ransac_iters: 2000
+    inlier_rel: 0.01       # inlier distance, x the median distance of the points to their median
+    seed: 0
+  # bundle adjustment (RoMa matches on every frame pair)
+  matcher_setting: base
+  match_batch_size: 4
+  sky_logit_thr: -3        # no BA track rooted at a pixel with conf logit below this (sky)
+  seed: 0
+  ba:
+    enabled: true          # Dec 1: false = no BA, Pi3X conditioned on the VGGT-Omega cameras
+    shared_camera: false   # Dec 1: one camera per frame (its VGGT-Omega intrinsics, focal fixed). true = all frames share
+                           # frame 0's intrinsics (the paper recipe; broke the Panoptic rig, focals 1395-1634 px)
+    min_track_len: 2
+    score_thresh: 0.6
+    cycle_err_thresh: 1
+    nms_size: 8
+    num_tracks_per_edge: 128
+    min_valid_imgs_ratio: 0.3
+    loss_function_scale: 0.1
+  # BA-conditioned Pi3X
+  flag_min_obs: 64         # a frame whose BA camera rests on fewer observations is marked invalid
+  window: 64               # Pi3X frames per conditioned window
+  # re-triangulation of every pixel with the BA cameras (obmap/triangulate.py), the "tri-relaxed" recipe of the paper's
+  # outdoor in-the-wild scenes; off = the BA-conditioned Pi3X points. on: recon.triangulate.enabled=true
+  triangulate:
+    enabled: false
+    max_partners: 16       # partner views per view (by co-visibility) ...
+    min_covis: 0.10        # ... sharing at least this fraction of its confident points
+    match_conf: 0.05       # a match counts if its RoMa confidence is above this ...
+    max_cycle_px: 16       # ... and its forward-backward cycle error below this (px)
+    max_reproj_px: 4       # inlier threshold, at the partner's focal length (px)
+    min_hyp_deg: 0.5       # a depth hypothesis needs this angle between the two rays
+    min_track_len: 2       # kept: pixel + inlier partners >= this many views ...
+    min_tri_deg: 0.5       # ... and largest triangulation angle >= this
+    sky_logit_thr: -3.0    # never triangulated: conf logit below this (sky)
+    points: tri            # tri: the triangulated point | pi3x_verified: the Pi3X point where triangulation agrees
+    fallback: drop         # pixels not kept: drop (conf 1.0, below the 1.05 cut) | pi3x (keep the Pi3X point)
+    verify_rel_depth: 0.03 # pi3x_verified: agreement = |dz| <= this x depth
+    match_batch_size: 4
+
+proposals:
+  replay: null             # a boxes.json of an earlier run: its Gemma boxes are reused, Gemma is not asked (no server,
+                           # no key, no --categories). Gemma's answers vary between runs, so the examples replay theirs
+  gemma:                   # Gemma 4 31B on a local vLLM server (scripts/serve_gemma.sh)
+    model: gemma-4-31b-it  # the --served-model-name of the server
+    vllm_urls: [http://127.0.0.1:8013/v1]
+    temperature: 1.0
+    max_tokens: 1536
+    max_attempts: 5        # seeds 42, 43, ... until the answer parses
+    num_workers: 32        # requests in flight
+    timeout: 600
+    http_retries: 6
+    backend: vllm          # vllm: the local server above | api: a hosted OpenAI-compatible API (run.py --gemma-api)
+    api:                   # used with backend api; free Gemini API key: https://aistudio.google.com/apikey
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai   # Google's Gemini API (serves Gemma 4)
+      model: gemma-4-31b-it
+      key_env: GEMINI_API_KEY   # the environment variable holding the key (never put the key itself here)
+      num_workers: 4       # requests in flight (the free tier allows few requests per minute; 429s are waited out)
+      http_retries: 20
+  categories:              # run.py without --categories: Gemma proposes the categories (proposals.propose_categories)
+    num_frames: 8          # frames asked, evenly spread over the video
+    max_categories: 5
+  sam3:
+    confidence_threshold: 0.5
+    select_rule: score_boxiou
+    clip_to_box: 0.0       # cut each mask to its prompt box (margin 0); null = off
+  zoom:                    # second Gemma pass on a crop around each small box, splits boxes that hold several objects
+    enabled: true          # (proposals.zoom_split; false = the paper's proposals, faster). off: proposals.zoom.enabled=false
+    area_thr: 0.02         # boxes covering less than this fraction of the frame are re-asked
+    zoom: 3.0              # square crop side = zoom x the box's longer side ...
+    min_crop: 0.25         # ... and at least this fraction of the frame width
+  split:                   # an answer cut off at gemma.max_tokens (too many objects to list) -> ask the two halves of the
+    enabled: true          # frame at full resolution instead (proposals.split_ask). off: proposals.split.enabled=false
+    overlap: 0.1           # fraction of the cut side shared by the two halves
+    max_depth: 2           # a half cut off again is split again, up to this depth; then its complete boxes are kept
+    requery_below: 10      # then the classes with fewer boxes than this over all regions are asked on the whole frame (0: off)
+
+association:
+  ckpt: ${weights:idformer.pt}
+  # IDFormer: geometry only (no DINOv2), trained on Infinigen + Hypersim + ScanNet + ScanNet++ (30k steps). The paper's
+  # tables used DINOv2 + geometry, trained on Infinigen only.
+  min_mask_pixels: 200     # observations with a smaller mask (on the 518-wide image) are ignored
+  cut_mode: PD+            # RAMA primal-dual multicut
+  max_cycle_length: 4      # RAMA's conflicted-cycle cap (5 overflows on dense categories)
+  min_nV: 2                # a cluster needs this many 2D observations to become an object (paper AP tables: 1)
+  lift:                    # which of an object's lifted points count (boxes, viewer)
+    min_conf_value: 1.05
+    min_conf_quantile: 0.2
+    at_least_percentage: 0.5
+
+boxes:
+  boxernet_ckpt: ${weights:boxer/boxernet_hw960in4x6d768-3e37cfc4.ckpt}   # huggingface facebook/boxer
+  fuse:                    # fusion of an object's BoxerNet boxes (obmap/box_fusion.py FusionCfg)
+    geom_tau: 0.03
+    geom_margin: 0.05
+    reject_d_norm: 0.02    # a fused box this far off the object's points is rejected -> point fit instead
+    consensus: maxsupport
+    consensus_theta: 0.3
+    consensus_samples: 16
+    consensus_fallback: best_conf
+  lift: ${association.lift}
