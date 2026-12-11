@@ -5,7 +5,7 @@ OBMap runs on Linux with NVIDIA GPUs. Tested on NVIDIA GH200 (96 GB). How much G
 | | GPU memory |
 | - | - |
 | Gemma 4 31B (local vLLM server) | 80 GB (the weights alone take 60 GiB) |
-| 3D reconstruction, LoopMap (default) | up to 35 GiB on our examples (7 to 88 frames; more frames need more) |
+| 3D reconstruction, LoopMap + Pi3X (default) | up to 35 GiB on our examples (7 to 88 frames; more frames need more) |
 | 3D reconstruction, ours (`recon.method=ours`) | up to 41 GiB on our examples |
 | SAM 3 | up to ~8 GiB |
 | IDFormer, multicut and 3D boxes | up to ~4 GiB |
@@ -39,7 +39,8 @@ Everything goes into `weights/` (set `OBMAP_WEIGHTS` for another folder):
 | | |
 | - | - |
 | `idformer.pt` | IDFormer (ours) |
-| `vggt_omega_1b_512.pt`, `pi3x.safetensors` | VGGT-Omega and Pi3X (3D reconstruction) |
+| `loopmap.safetensors`, `pi3x.safetensors` | LoopMap and Pi3X (the default 3D reconstruction) |
+| `vggt_omega_1b_512.pt` | VGGT-Omega (our paper's 3D reconstruction, with Pi3X) |
 | `boxer/` | BoxerNet with its DINOv3 / OWLv2 (3D boxes) |
 | `huggingface/` | SAM 3, and Gemma 4 with `--gemma` |
 | `torch_hub/` | RoMaV2 and GeoCalib, downloaded on first use |

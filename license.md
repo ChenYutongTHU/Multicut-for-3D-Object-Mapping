@@ -9,9 +9,9 @@ pipeline as a whole is suitable for non-commercial research.
 | - | - | - | - |
 | [Gemma 4](https://huggingface.co/google/gemma-4-31B-it) | 2D boxes | (vLLM: Apache 2.0) | Apache 2.0 ([Gemma 4 license](https://ai.google.dev/gemma/docs/gemma_4_license)) |
 | [SAM 3](https://github.com/facebookresearch/sam3) | 2D masks | SAM License | SAM License |
-| [LoopMap](https://github.com/facebookresearch/loopmap) | 3D reconstruction (default) | FAIR Noncommercial Research License (**non-commercial**) | FAIR Noncommercial Research License (**non-commercial**) |
+| [LoopMap](https://github.com/facebookresearch/loopmap) | cameras and depth (default reconstruction) | FAIR Noncommercial Research License (**non-commercial**) | FAIR Noncommercial Research License (**non-commercial**) |
 | [VGGT-Omega](https://github.com/facebookresearch/vggt-omega) | 3D reconstruction (`recon.method=ours`) | FAIR Noncommercial Research License | FAIR Noncommercial Research License (**non-commercial**) |
-| [Pi3X](https://github.com/yyfz/Pi3) | 3D reconstruction | Pi3 license, BSD-2-Clause for academic use (**non-commercial**) | CC BY-NC 4.0 (**non-commercial**) |
+| [Pi3X](https://github.com/yyfz/Pi3) | 3D reconstruction; with LoopMap, the metric scale and the confidence | Pi3 license, BSD-2-Clause for academic use (**non-commercial**) | CC BY-NC 4.0 (**non-commercial**) |
 | [RoMaV2](https://github.com/Parskatt/RoMaV2) | matches for bundle adjustment and triangulation | MIT | MIT (release v2.0.1) |
 | [GeoCalib](https://github.com/cvg/GeoCalib) | gravity | Apache 2.0 | Apache 2.0 |
 | [COLMAP / pycolmap](https://github.com/colmap/colmap) | bundle adjustment | BSD-3-Clause | |

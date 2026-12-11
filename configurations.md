@@ -80,10 +80,11 @@ of them. Both rounds cost extra time; turn them off to get the paper's proposals
 
 ## 3D reconstruction
 
-- **Method**: by default, `recon.method=loopmap` reconstructs the scene with
-  [LoopMap](https://github.com/facebookresearch/loopmap). LoopMap's depth has no scale of its own, so plain Pi3X sets
-  the metric scale. It needs no bundle adjustment and no extra packages. `recon.method=ours` runs the pipeline of our
-  paper instead: VGGT-Omega, bundle adjustment on RoMaV2 matches, and Pi3X conditioned on the adjusted cameras. It is
+- **Method**: by default (`recon.method=loopmap`), [LoopMap](https://github.com/facebookresearch/loopmap) gives the
+  cameras and the depth of every frame, and Pi3X fills in two things LoopMap doesn't provide. LoopMap's depth has no
+  real-world scale, so Pi3X's metric depth sets it; the 3D boxes rely on it. LoopMap also gives no confidence per
+  pixel, so Pi3X's confidence is used to leave out the sky and unreliable points, as in our paper. This needs no bundle
+  adjustment and no extra packages. `recon.method=ours` runs the pipeline of our paper instead: VGGT-Omega, bundle adjustment on RoMaV2 matches, and Pi3X conditioned on the adjusted cameras. It is
   slower (about 4 minutes instead of under one for 88 frames) and needs pycolmap (see [INSTALL.md](INSTALL.md)). The
   examples' reconstructions were made with it.
 - **Far-away objects outdoors**: `recon.triangulate.enabled=true`. Pi3X's depth can drift relative to the cameras, so
