@@ -117,7 +117,17 @@ crowded objects, and more.
 
 ## Limitations
 
-TODO
+- **Static scenes only.** Objects that move during the video break the reconstruction and the association. Mapping
+  dynamic objects is future work.
+- **Geometry is only as good as the reconstruction.** Errors of the 3D reconstruction (LoopMap and Pi3X, or our
+  paper's pipeline) carry over to the objects. Each object's point cloud also covers only the surfaces the camera
+  saw. For complete shapes, an object-level generation model such as
+  [MV-SAM3D](https://github.com/devinli123/MV-SAM3D), or a VLM agent, can turn each object's 2D masks into a full
+  mesh.
+- **Detection is only as good as the 2D models.** Objects that Gemma 4 misses or SAM 3 segments poorly cannot be
+  recovered later. Stronger image models will improve the results directly.
+
+Section S6 of our paper, Limitations and Future Directions, discusses these in more detail.
 
 
 ## License
